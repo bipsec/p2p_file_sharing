@@ -1,0 +1,23 @@
++-----------------------------+
+|   Receive incoming message  |
++-----------------------------+
+              |
+              v
++-----------------------------+
+|  msg_id in seen_messages?   |
++-----------------------------+
+       |              |
+      YES             NO
+       |              |
+       v              v
+   [DROP]    +-------------------+
+             | Add to seen_msgs  |
+             +-------------------+
+                      |
+              +-------+-------+
+              |               |
+           PING/PONG      QUERY/QUERYHIT
+              |               |
+              v               v
+      PingHandler       QueryHandler
+      .handle()         .handle()
