@@ -25,14 +25,12 @@ class PingHandler:
         sender_port = msg.payload.get('sender_port')
         if sender_port:
             self.peer.send(sender_ip, int(sender_port), pong)
-        # Forward if TTL > 0
+        # Forward if TTL > 0, preserving original sender so distant peers
+        # can send PONG directly to the originator (not just back to us)
         if not msg.is_expired():
             msg.decrement_ttl()
-            # Embed sender info so forwarded pings can be replied to
-            msg.payload['sender_ip'] = self.peer.host
-            msg.payload['sender_port'] = self.peer.port
             for (h, p) in self.peer.get_neighbors():
-                if (h, p) != (sender_ip, sender_port):
+                if (h, p) != (sender_ip, int(sender_port) if sender_port else None):
                     self.peer.send(h, p, msg)
 
     def handle_pong(self, addr, msg):

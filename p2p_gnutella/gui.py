@@ -37,6 +37,8 @@ class GnutellaGUI:
         mono = (self.FONT_FAMILY, 10)
         mono_bold = (self.FONT_FAMILY, 10, 'bold')
         big_bold = (self.FONT_FAMILY, 12, 'bold')
+        # configure text tags for coloured result lines (set after widget created)
+        self._tags_configured = False
 
         # ── Header ──────────────────────────────────────────────────────
         hdr = tk.Frame(self.root, bg=self.ACCENT, padx=10, pady=6)
@@ -146,19 +148,32 @@ class GnutellaGUI:
 
     def _poll_results(self):
         """Drain result queue and append to results text widget."""
+        if not self._tags_configured:
+            self.results_text.tag_configure('hit',       foreground=self.ACCENT2)
+            self.results_text.tag_configure('not_found', foreground=self.WARN)
+            self.results_text.tag_configure('error',     foreground='#fab387')
+            self._tags_configured = True
+
         updated = False
         while not self.peer.result_queue.empty():
             try:
                 result = self.peer.result_queue.get_nowait()
                 self.results_text.configure(state='normal')
-                self.results_text.insert(tk.END, result + '\n')
+                if result.startswith('[NOT FOUND]'):
+                    tag = 'not_found'
+                    self.status_var.set('No results found')
+                elif result.startswith('[ERROR]'):
+                    tag = 'error'
+                    self.status_var.set('Search error')
+                else:
+                    tag = 'hit'
+                    self.status_var.set('Result received')
+                self.results_text.insert(tk.END, result + '\n', tag)
                 self.results_text.see(tk.END)
                 self.results_text.configure(state='disabled')
                 updated = True
             except Exception:
                 break
-        if updated:
-            self.status_var.set('Search complete — results received')
         self.root.after(200, self._poll_results)
 
     def _refresh_neighbors(self):

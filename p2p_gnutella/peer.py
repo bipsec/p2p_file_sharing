@@ -32,6 +32,10 @@ class Peer:
     def start(self):
         print(f'[{self.peer_id}] Listening on {self.host}:{self.port}')
         print(f'[{self.peer_id}] Words: {self.word_list}')
+        # Pre-populate neighbors from known_peers so PING forwarding works
+        # immediately (known_peers are assumed already running per the spec)
+        for host, port in self.known_peers:
+            self.add_neighbor(host, port)
         # Small delay to ensure all peers' servers are listening
         time.sleep(0.5)
         self.ping_h.send_ping_to_known()
@@ -89,7 +93,9 @@ def main():
         keyword = sys.stdin.read().strip()
         print(f'[{peer.peer_id}] Searching for: {keyword}')
         peer.query_h.search(keyword)
-        time.sleep(2)
+        # Wait long enough for SEARCH_TIMEOUT + buffer so "not found" can fire
+        from .query_handler import SEARCH_TIMEOUT
+        time.sleep(SEARCH_TIMEOUT + 0.5)
         sys.exit(0)
 
     time.sleep(1)
