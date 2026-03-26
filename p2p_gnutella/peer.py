@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 import json
+import queue
 import threading
 import time
 import sys
 import argparse
-from message import Message
-from network_handler import NetworkHandler
-from ping_handler import PingHandler
-from query_handler import QueryHandler
+from .message import Message
+from .network_handler import NetworkHandler
+from .ping_handler import PingHandler
+from .query_handler import QueryHandler
 
 
 class Peer:
@@ -23,6 +24,7 @@ class Peer:
         self._neighbors_lock = threading.Lock()
         self.seen_messages = set()
         self._seen_lock = threading.Lock()
+        self.result_queue = queue.Queue()
         self.net = NetworkHandler(self.host, self.port, self._on_message)
         self.ping_h = PingHandler(self)
         self.query_h = QueryHandler(self)
@@ -67,18 +69,22 @@ class Peer:
         self.net.send_message(host, port, msg)
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--config', required=True)
-    parser.add_argument('--no-interactive', action='store_true')
-    parser.add_argument('--search-mode', action='store_true')
+def main():
+    parser = argparse.ArgumentParser(description='P2P Gnutella peer node')
+    parser.add_argument('--config', required=True, help='Path to .conf JSON file')
+    parser.add_argument('--no-interactive', action='store_true',
+                        help='Run as daemon (no user input)')
+    parser.add_argument('--search-mode', action='store_true',
+                        help='Read keyword from stdin, search, then exit')
+    parser.add_argument('--cli', action='store_true',
+                        help='Force terminal CLI mode instead of GUI')
     args = parser.parse_args()
 
     peer = Peer(args.config)
     peer.start()
 
     if args.search_mode:
-        # Wait longer for network formation in search mode
+        # Wait for network formation then search
         time.sleep(3)
         keyword = sys.stdin.read().strip()
         print(f'[{peer.peer_id}] Searching for: {keyword}')
@@ -89,7 +95,7 @@ if __name__ == '__main__':
     time.sleep(1)
 
     if args.no_interactive:
-        # Stay alive silently
+        # Stay alive silently (daemon/background mode)
         try:
             while True:
                 time.sleep(1)
@@ -97,6 +103,17 @@ if __name__ == '__main__':
             pass
         sys.exit(0)
 
+    if not args.cli:
+        # Default: launch Tkinter GUI
+        try:
+            from .gui import GnutellaGUI
+            gui = GnutellaGUI(peer)
+            gui.run()
+            return
+        except Exception as e:
+            print(f'[GUI] Could not launch GUI ({e}), falling back to CLI mode')
+
+    # CLI interactive mode (--cli flag or GUI fallback)
     print('Commands: search <keyword> | neighbors | quit')
     while True:
         try:
@@ -111,3 +128,7 @@ if __name__ == '__main__':
             print(peer.get_neighbors())
         elif line[0] == 'quit':
             break
+
+
+if __name__ == '__main__':
+    main()

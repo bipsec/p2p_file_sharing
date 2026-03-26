@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-from message import Message
+from .message import Message
 
 
 class PingHandler:

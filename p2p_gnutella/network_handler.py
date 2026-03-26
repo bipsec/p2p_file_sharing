@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import socket
 import threading
-from message import Message
+from .message import Message
 
 
 class NetworkHandler:

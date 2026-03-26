@@ -1,6 +1,6 @@
 # CSci846 Project 2 Report — Simplified Gnutella P2P System
 
-**Author**: Implementation Report
+**Course**: CSci846 — Computer Networks
 **Date**: March 2026
 
 ---
@@ -12,7 +12,7 @@
 The system implements a simplified Gnutella-like peer-to-peer network where each peer operates as an autonomous node. Each peer runs:
 
 - **TCP server** via NetworkHandler that accepts incoming connections
-- **CLI interface** for user interaction (interactive, daemon, or search modes)
+- **Tkinter GUI** for user interaction (or CLI/daemon modes via command-line flags)
 - **Background threads** for periodic PING broadcasts and connection handling
 - **Thread-safe state management** with locks protecting shared data structures
 
@@ -70,7 +70,7 @@ The network formation process follows these steps:
 The distributed search mechanism operates as follows:
 
 **Search Initiation**:
-1. User issues `search <keyword>` command
+1. User types a keyword in the GUI search bar (or `search <keyword>` in CLI mode)
 2. Peer creates QUERY message with:
    - `keyword`: search term
    - `origin_ip`: originating peer's IP address
@@ -85,7 +85,7 @@ The distributed search mechanism operates as follows:
 
 **Result Delivery**:
 1. QUERYHIT messages route directly to origin using embedded coordinates
-2. Origin peer receives all hits and displays: `*** QUERYHIT: "keyword" found at peer_id (ip:port) ***`
+2. Origin peer receives all hits and displays them in the GUI results panel
 3. No reverse-path routing required (origin info travels in QUERY payload)
 
 ### Deduplication Strategy
@@ -120,6 +120,11 @@ The system uses Python's threading module with daemon threads for background ope
 - `_seen_lock`: Protects `seen_messages` set from race conditions
 - All access to shared state guarded by appropriate lock acquisition
 
+**GUI Thread Integration**:
+- Tkinter's `mainloop()` runs in the main thread
+- Network threads put QUERYHIT results into a `queue.Queue`
+- GUI polls the queue every 200ms via `root.after()` — a thread-safe pattern for updating Tkinter widgets from background threads
+
 **Callback Architecture**:
 - NetworkHandler calls `on_message(addr, msg)` callback for each received message
 - Callback executes in connection handler thread (not main thread)
@@ -131,64 +136,206 @@ The system uses Python's threading module with daemon threads for background ope
 
 ### Diagram 1: Peer Startup Sequence
 
-See [flowchart_1_startup.txt](flowchart_1_startup.txt)
-
 This diagram illustrates the initialization process when a peer starts:
-1. Load configuration from JSON file
-2. Initialize data structures (seen_messages set, neighbors dict, locks)
-3. Start NetworkHandler TCP server
-4. Send initial PING to known_peers
-5. Start periodic PING timer thread
-6. Enter CLI loop or wait mode based on command-line flags
+
+```
++---------------------------+
+|          START            |
++---------------------------+
+            |
+            v
++---------------------------+
+|   Load config (.conf)     |
+|   peer_id, host, port,    |
+|   words, known_peers      |
++---------------------------+
+            |
+            v
++---------------------------+
+|  Initialize seen_messages |
+|  neighbors dict, locks    |
+|  result_queue             |
++---------------------------+
+            |
+            v
++---------------------------+
+|  Start NetworkHandler     |
+|  (TCP server thread)      |
++---------------------------+
+            |
+            v
++---------------------------+
+|  Send PING to known_peers |
++---------------------------+
+            |
+            v
++---------------------------+
+|  Start periodic PING      |
+|  timer (every 30s)        |
++---------------------------+
+            |
+            v
++---------------------------+
+|  Launch Tkinter GUI       |
+|  (or CLI / daemon mode)   |
++---------------------------+
+```
 
 ### Diagram 2: Message Routing Main Loop
 
-See [flowchart_2_routing.txt](flowchart_2_routing.txt)
+This diagram shows the core message processing logic with deduplication:
 
-This diagram shows the core message processing logic:
-1. Receive incoming message from network
-2. Check if msg_id already in seen_messages (deduplication)
-3. If duplicate: drop immediately
-4. If new: add to seen_messages and route to appropriate handler based on msg_type
-   - PING/PONG → PingHandler
-   - QUERY/QUERYHIT → QueryHandler
+```
++-----------------------------+
+|   Receive incoming message  |
++-----------------------------+
+              |
+              v
++-----------------------------+
+|  msg_id in seen_messages?   |
++-----------------------------+
+       |              |
+      YES             NO
+       |              |
+       v              v
+   [DROP]    +-------------------+
+             | Add to seen_msgs  |
+             +-------------------+
+                      |
+              +-------+-------+
+              |               |
+           PING/PONG      QUERY/QUERYHIT
+              |               |
+              v               v
+      PingHandler       QueryHandler
+      .handle()         .handle()
+```
 
 ### Diagram 3: PING/PONG Network Formation Flow
 
-See [flowchart_3_ping_pong.txt](flowchart_3_ping_pong.txt)
-
 This diagram details the topology discovery protocol:
 
-**PING Handling**:
-1. Receive PING message
-2. Build PONG with own IP/port/peer_id and send to sender
-3. If TTL > 0: decrement TTL, increment hops, forward to all neighbors (except sender)
+```
+HANDLE PING:
++-------------------------------+
+|   Receive PING message        |
++-------------------------------+
+              |
+              v
++-------------------------------+
+|  Build PONG with own IP:port  |
+|  Send PONG back to sender     |
++-------------------------------+
+              |
+              v
++-------------------------------+
+|        TTL > 0 ?              |
++-------------------------------+
+       |              |
+      YES              NO
+       |              |
+       v           [DROP]
++----------------+
+| Decrement TTL  |
+| Increment hops |
++----------------+
+       |
+       v
++-------------------------------+
+| Forward PING to all neighbors |
+| (except original sender)      |
++-------------------------------+
 
-**PONG Handling**:
-1. Receive PONG message
-2. Extract IP, port, peer_id from payload
-3. If neighbor count < MAX_NEIGHBORS (3): add to neighbors dictionary
+HANDLE PONG:
++-------------------------------+
+|   Receive PONG message        |
++-------------------------------+
+              |
+              v
++-------------------------------+
+|  Extract IP, port, peer_id    |
++-------------------------------+
+              |
+              v
++-------------------------------+
+| len(neighbors) < MAX (3)?     |
++-------------------------------+
+       |              |
+      YES              NO
+       |              |
+       v           [SKIP ADD]
++----------------+
+| Add to         |
+| neighbors dict |
++----------------+
+```
 
 ### Diagram 4: QUERY/QUERYHIT Search Flow
 
-See [flowchart_4_query.txt](flowchart_4_query.txt)
-
 This diagram illustrates the distributed search mechanism:
 
-**Search Initiation**:
-1. User enters `search <keyword>`
-2. Build QUERY message with keyword and origin coordinates
-3. Send to all neighbors
+```
+SEARCH (user initiates):
++-------------------------------+
+|  User enters: search <kw>     |
+|  (GUI search bar or CLI)      |
++-------------------------------+
+              |
+              v
++-------------------------------+
+|  Build QUERY message with:    |
+|  keyword, origin_ip/port, TTL |
++-------------------------------+
+              |
+              v
++-------------------------------+
+|  Send to all known neighbors  |
++-------------------------------+
 
-**Query Processing**:
-1. Receive QUERY message
-2. Check if keyword in local word_list
-3. If match: build QUERYHIT and send directly to origin_ip:origin_port
-4. If TTL > 0: decrement and forward to all neighbors
+HANDLE QUERY (received):
++-------------------------------+
+|   Receive QUERY message       |
++-------------------------------+
+              |
+              v
++-------------------------------+
+|  keyword in local word_list?  |
++-------------------------------+
+       |              |
+      YES              NO
+       |              |
+       v              |
++------------------+  |
+| Build QUERYHIT   |  |
+| Send to origin   |  |
++------------------+  |
+       |              |
+       +------+-------+
+              |
+              v
++-------------------------------+
+|        TTL > 0 ?              |
++-------------------------------+
+       |              |
+      YES              NO
+       |              |
+       v           [DROP]
++-------------------------------+
+| Decrement TTL, increment hops |
+| Forward QUERY to all neighbors|
++-------------------------------+
 
-**QueryHit Reception**:
-1. Receive QUERYHIT message
-2. Print formatted result showing keyword, peer_id, and location
+HANDLE QUERYHIT (received):
++-------------------------------+
+|  Receive QUERYHIT message     |
++-------------------------------+
+              |
+              v
++-------------------------------+
+|  Print result + put in queue  |
+|  GUI polls queue & displays   |
++-------------------------------+
+```
 
 ---
 
@@ -241,25 +388,30 @@ This diagram illustrates the distributed search mechanism:
 
 **Lesson**: Pure flooding doesn't scale. Gnutella's success was limited to small networks (thousands of peers). Modern P2P systems use structured overlays (Chord, Kademlia) with O(log N) routing complexity.
 
+### Challenge 5: GUI Thread Safety (Tkinter)
+
+**Problem**: Tkinter is not thread-safe — widget methods (insert, configure) must be called from the main thread. However, QUERYHIT messages arrive on background network threads, which must update the results display.
+
+**Solution**: Use `queue.Queue` as a thread-safe bridge. Network threads put result strings into `peer.result_queue`. The GUI polls this queue every 200ms using `root.after(200, _poll_results)`, which runs in the main Tkinter thread and safely calls widget methods.
+
+**Lesson**: Never update Tkinter widgets from background threads. Use `queue.Queue` + `root.after()` polling as the standard pattern for thread-to-GUI communication.
+
 ### Additional Lessons Learned
 
 **Lesson 1: Daemon Threads Enable Clean Shutdown**
 - All background threads use `daemon=True` flag
-- When main thread exits (user types `quit` or Ctrl+C), daemon threads terminate automatically
+- When main thread exits (user closes GUI or Ctrl+C), daemon threads terminate automatically
 - No explicit thread cleanup or join() calls required
-- Simplifies shutdown logic and prevents hanging processes
 
 **Lesson 2: JSON Serialization vs Binary Protocols**
 - JSON is human-readable and easy to debug (can inspect messages in logs)
 - JSON is inefficient: message size ~3x larger than binary encoding
 - For production P2P systems, binary protocols (Protocol Buffers, MessagePack) reduce bandwidth
-- For educational implementation, JSON simplicity outweighs efficiency concerns
 
 **Lesson 3: TCP vs UDP for P2P**
 - We use TCP for reliable, ordered delivery
 - Gnutella uses TCP for QUERY/QUERYHIT to ensure result delivery
 - UDP would reduce overhead but require application-layer reliability mechanisms
-- For simple flooding protocols, TCP reliability simplifies implementation
 
 **Lesson 4: Scalability Limitations**
 - Unstructured flooding is O(N) message complexity per query
@@ -287,6 +439,7 @@ class Peer:
         # Initialize state
         neighbors = {}              # {(host, port): peer_id}
         seen_messages = set()       # Set of msg_id (UUID)
+        result_queue = Queue()      # Thread-safe queue for GUI results
         neighbors_lock = Lock()
         seen_lock = Lock()
 
@@ -470,9 +623,116 @@ def handle_queryhit(addr, msg):
     found_port = msg.payload.get('port')
     found_id = msg.payload.get('peer_id', f'{found_ip}:{found_port}')
 
+    result = f'QUERYHIT: "{keyword}" found at {found_id} ({found_ip}:{found_port})'
+
     # Display result to user
-    print(f"[{peer.peer_id}] *** QUERYHIT: \"{keyword}\" found at {found_id} ({found_ip}:{found_port}) ***")
+    print(f"[{peer.peer_id}] *** {result} ***")
+
+    # Put in queue — GUI polls this every 200ms and displays in results panel
+    peer.result_queue.put(result)
 ```
+
+### 4.7 GnutellaGUI (Tkinter)
+
+```python
+class GnutellaGUI:
+    def __init__(peer):
+        root = Tk()
+        root.title(f"P2P Gnutella — {peer.peer_id}")
+        build_ui()                          # Header, search bar, results, neighbors
+        root.after(200, poll_results)       # Start result queue polling
+        root.after(3000, refresh_neighbors) # Start neighbors refresh
+
+    def on_search():
+        keyword = search_entry.get().strip()
+        if keyword:
+            spawn_daemon_thread(peer.query_h.search, args=(keyword,))
+            status_var.set(f'Searching for "{keyword}"...')
+
+    def poll_results():
+        # Drain result queue, append to results text widget (main-thread safe)
+        while not peer.result_queue.empty():
+            result = peer.result_queue.get_nowait()
+            results_text.insert(END, result + '\n')
+            results_text.see(END)
+        root.after(200, poll_results)       # Re-schedule
+
+    def refresh_neighbors():
+        neighbors = peer.get_neighbors()
+        nbr_var.set(' | '.join(f'{h}:{p}' for h, p in neighbors))
+        root.after(3000, refresh_neighbors) # Re-schedule
+
+    def run():
+        root.mainloop()
+```
+
+---
+
+## 5. Packaging and Distribution
+
+### Package Structure
+
+The project is organized as an installable Python package named `p2p_gnutella`:
+
+```
+p2p_file_sharing/
+├── p2p_gnutella/           # Python package
+│   ├── __init__.py         # Package marker + version
+│   ├── __main__.py         # Enables: python -m p2p_gnutella
+│   ├── message.py          # Message class (PING/PONG/QUERY/QUERYHIT)
+│   ├── network_handler.py  # TCP server and send_message()
+│   ├── ping_handler.py     # PING/PONG handlers
+│   ├── query_handler.py    # QUERY/QUERYHIT handlers
+│   ├── peer.py             # Peer class + main() entry point
+│   └── gui.py              # Tkinter GUI (GnutellaGUI class)
+├── config/                 # Runtime configuration files
+│   ├── peer1.conf, peer2.conf, peer3.conf, search_client.conf
+├── pyproject.toml          # pip-installable package config
+├── p2p_peer.spec           # PyInstaller build spec
+├── build.sh                # Linux build script
+├── build.bat               # Windows build script
+└── demo.sh                 # Automated demo
+```
+
+### Installation
+
+```bash
+# Install from project directory
+pip install .
+
+# Or editable install for development
+pip install -e .
+
+# Then run the CLI entry point
+p2p-peer --config config/peer1.conf
+```
+
+### Running Without Installation
+
+```bash
+# Works from the project root directory
+python3 -m p2p_gnutella --config config/peer1.conf       # GUI mode (default)
+python3 -m p2p_gnutella --config config/peer1.conf --cli # CLI mode
+python3 -m p2p_gnutella --config config/peer1.conf --no-interactive  # daemon
+```
+
+### Building a Standalone Executable
+
+PyInstaller bundles the Python interpreter, all dependencies, and source code into a single executable. The same `p2p_peer.spec` file works on both Linux and Windows.
+
+**Linux (produces `dist/p2p_peer`):**
+```bash
+bash build.sh
+./dist/p2p_peer --config config/peer1.conf
+```
+
+**Windows (produces `dist\p2p_peer.exe`):**
+```bat
+build.bat
+dist\p2p_peer.exe --config config\peer1.conf
+```
+
+> **Note**: PyInstaller does NOT cross-compile. A Windows `.exe` can only be built by running `build.bat` on a Windows machine (or Windows VM). Copy the project folder to Windows and run `build.bat` there.
 
 ---
 
@@ -484,6 +744,8 @@ This project successfully implements a simplified Gnutella-like P2P system demon
 2. **Thread-safe network programming** - Concurrent TCP connections with proper synchronization
 3. **Distributed search** - Keyword queries across decentralized peers
 4. **Message deduplication** - Loop prevention in cyclic topologies
+5. **GUI application** - Tkinter interface with thread-safe result display via queue polling
+6. **Packaging** - pip-installable package + PyInstaller standalone executable
 
 The implementation highlights both the simplicity and scalability limitations of flooding-based P2P. While elegant for small networks, the O(N) message complexity motivates modern structured overlays (DHT) for production systems.
 
@@ -492,5 +754,6 @@ Key takeaways:
 - Thread safety requires explicit lock protection in concurrent systems
 - Direct routing (embedded coordinates) simplifies design but reveals topology
 - Pure flooding doesn't scale; structured overlays needed for large networks
+- GUI-to-thread communication must use thread-safe patterns (Queue + root.after)
 
 The working demo validates the design, successfully forming a 3-peer network and performing distributed keyword searches with proper QUERYHIT delivery.

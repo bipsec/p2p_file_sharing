@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=42"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "p2p-gnutella"
+version = "1.0.0"
+description = "Simplified Gnutella-like P2P system (CSci846 Project 2)"
+requires-python = ">=3.7"
+# No external dependencies — uses only Python stdlib (socket, threading, tkinter, uuid, json)
+
+[project.scripts]
+p2p-peer = "p2p_gnutella.peer:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["p2p_gnutella*"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-from message import Message
+from .message import Message
 
 
 class QueryHandler:
@@ -44,4 +44,7 @@ class QueryHandler:
         found_ip = msg.payload.get('ip')
         found_pt = msg.payload.get('port')
         found_id = msg.payload.get('peer_id', f'{found_ip}:{found_pt}')
-        print(f'[{self.peer.peer_id}] *** QUERYHIT: "{keyword}" found at {found_id} ({found_ip}:{found_pt}) ***')
+        result = f'QUERYHIT: "{keyword}" found at {found_id} ({found_ip}:{found_pt})'
+        print(f'[{self.peer.peer_id}] *** {result} ***')
+        # Put result in queue for GUI (no-op if not using GUI)
+        self.peer.result_queue.put(result)
